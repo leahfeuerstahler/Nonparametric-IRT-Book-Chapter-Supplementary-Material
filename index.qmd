@@ -1,0 +1,565 @@
+---
+title: "Nonparametric IRT Book Chapter Examples"
+author: 
+  - name: Leah Feuerstahler
+  - orcid: 0000-0002-7001-8519
+  - email: lfeuerstahler@fordham.edu
+format: 
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    code-fold: show
+    code-tools: true
+    code-copy: hover
+    df-print: paged
+execute:
+  cache: true
+  warning: false
+  message: false
+---
+
+# Packages and Versions 
+
+```{r}
+# package not explicitly used in the code below, but needed for the Loneliness dataset:
+library(mudfold) # version 1.1.21
+
+# packages used for tidy data analysis:
+library(tidyverse)
+# ✔ dplyr     1.2.1     ✔ readr     2.2.0
+# ✔ forcats   1.0.1     ✔ stringr   1.6.0
+# ✔ ggplot2   4.0.5     ✔ tibble    3.3.1
+# ✔ lubridate 1.9.5     ✔ tidyr     1.3.2
+# ✔ purrr     1.3.0     
+
+# packages used for NIRT analyses:
+library(mokken) # version 3.1.2
+library(sirt) # version 4.2-133
+library(KernSmoothIRT) # version 2.23-27
+library(mirt) # version 1.49
+library(brms) # version 2.24.1 (with cmdstanr version 0.9.9 and stan 2.39.0)
+library(nimble) # version 1.4.3
+
+# packages used only to support Bayesian model averaging:
+library(tidybayes) # version 3.0.7
+library(loo) # version 2.10.1
+
+# packages used only for plotting:
+library(jtools) # version 2.3.2
+library(tidytext) # version 0.4.3
+library(patchwork) # version 1.3.2
+```
+
+```{r}
+sessionInfo()
+```
+
+# Load and Wrangle Loneliness Data 
+
+The Loneliness dataset is housed in the mudfold package. 
+
+```{r}
+data(Loneliness, package = "mudfold")
+```
+
+The Loneliness data includes 11 items and 3 categories:
+
+```{r}
+apply(Loneliness, 2, unique)
+```
+
+Per package documentation (`?Loneliness`), items A, D, G, H, and K are coded in the positive direction (less loneliness), while items B, C, E, F, I, and J are coded in the negative direction (more loneliness). The following code reverse-scores the *positively* coded items, so that all items are in the direction of increased loneliness. It also recodes the item names to reflect the direction of scoring (e.g., "1+" indicates that item 1 is scored in the positive direction, while "2-" indicates that item 2 is scored in the negative direction).
+
+```{r}
+colnames(Loneliness) <- c("1+", "2-", "3-", "4+",
+                           "5-", "6-", "7+", "8+",
+                           "9-", "10-", "11+")
+
+Loneliness_orig <- Loneliness # save a version with the original scoring
+
+reverse <- c(1, 4, 7, 8, 11)
+Loneliness[, reverse] <- 4 - Loneliness[, reverse]
+
+
+```
+
+## Figure X.1
+
+```{r}
+#### Figure X.1 ####
+
+# pdf(file = "loneliness histogram.pdf", width = 9, height = 7.5)
+
+Loneliness_orig %>% pivot_longer(everything(), names_to = "item", values_to = "response") %>%
+  mutate(item = factor(item, levels = names(Loneliness))) %>% 
+  summarize(frequency = n(), .by = c(item, response)) %>%
+  mutate(resp_label = fct_recode(factor(response), "no" = "1", "more or less" = "2", "yes" = "3"),
+         resp_rev = 4 - response,
+         resp_toplot = ifelse(str_sub(item, -1) == "+", resp_rev, response),
+         resp_final = paste0(resp_toplot, ":", resp_label)) %>%
+  ggplot(aes(x = resp_final, y = frequency)) + geom_col() + facet_wrap(~item, scales = "free_x")+ 
+  theme_apa()
+
+# dev.off()
+```
+
+
+# Section X.2.1 Unidimensionality and Local Independence
+
+## DETECT
+
+The DETECT procedure is available in the `sirt` package. Here, `nclusters` is set to 6, which is the maximum number of clusters that can be detected with 11 items. The `score` argument is set to the sum score of the items, which is a common approach in IRT analyses. The resulting graph confirms that 2 clusters are found.
+
+```{r}
+expl.detect(Loneliness, score = rowSums(Loneliness), 
+            use_sum_score = TRUE, nclusters = 6, seed = 254)
+```
+
+## Conditional Association
+
+Straat et al.'s (2016) measures of conditional association ($W^{(1)}$, $W^{(2)}$, and $W^{(3)})$ are available in the `mokken` package. Applied to the full set of Loneliness data, $W^{(2)}$ and $W^{(3)}$ flag no items with high conditional associations. However, $W^{(1)}$ flags several item pairs and it takes 8 rounds of item elimination to no longer have any items flagged.
+
+```{r}
+ca_res <- check.ca(Loneliness, Windex = TRUE)
+
+ca_res$Flagged
+```
+
+# Section X.2.2. Monotonicity and Invariant Item Ordering
+
+Functions to plot violations of monotonicity are available in the `mokken` package.
+
+```{r}
+#| fig-height: 8
+
+mono_res <- check.monotonicity(Loneliness) 
+
+# view all items:
+plot(mono_res, curves = "ISRF", transparancy = 50, ask = FALSE)
+```
+
+## Figure X.2
+
+```{r}
+#| fig.height: 8
+
+### Figure X.2 ###
+
+# pdf(file = "rest score monotonicity.pdf", width = 12, height = 10)
+
+p1 <- ~plot(check.monotonicity(Loneliness), items = c(1), curves = "ISRF", transparancy = 50, ask = FALSE,
+     xlab = "")
+p2 <- ~plot(check.monotonicity(Loneliness), items = c(7), curves = "ISRF", transparancy = 50, ask = FALSE,
+     xlab = "")
+p3 <- ~plot(check.iio(Loneliness), item.pairs = c(10), ci = TRUE, transparancy = 50, ask = FALSE, xlab = "",
+     color = c("black", "black"))
+p4 <- ~plot(check.iio(Loneliness), item.pairs = c(32), ci = TRUE, transparancy = 50, ask = FALSE, xlab = "",
+     color = c("black", "black"))
+
+wrap_elements(p1) + wrap_elements(p2) + wrap_elements(p3) + wrap_elements(p4) + plot_layout(ncol = 2)
+
+# dev.off()
+```
+
+
+# Section X.3.1.1 Scalability Coefficients for Ordered Polytomous Data
+
+The `coefH` function from the `mokken` package calculates the three types of scalability coefficients. Table 1.3 shows these values rounded to 2 decimal places and arranged by item direction.
+
+::: {.callout-note}
+## Rules of Thumb: Scalability Coefficients ($H$)
+- 0.50 \leq H: strong scale
+- 0.40 \leq H < 0.50: medium scale
+- 0.30 \leq H < 0.40: weak scale
+:::
+
+```{r}
+coefH(Loneliness)
+```
+
+
+# Section X.3.2 Item Selection Algorithms
+
+The `aisp` function in the `mokken` package implements the two types of automated item selection procedures discussed in the manuscript.
+
+The option `search = "normal"` implements Mokken's original "classic" method.
+
+```{r}
+aisp(Loneliness, lowerbound = c(.1, .3, .5), search = "normal") 
+```
+
+The option `search = "ga"` implements the genetic algorithm method.
+
+```{r}
+aisp(Loneliness, lowerbound = c(.1, .3, .5), search = "ga")
+```
+
+# Section X.4.1.4 Illustration of Flexible Item Response Functions
+
+For illustration, dichotomize data by combining the two highest categories. In addition, recode responses to categories 0 and 1:
+
+```{r}
+Loneliness2 <- Loneliness 
+Loneliness2[Loneliness2 == 3] <- 2
+Loneliness2 <- Loneliness2 - 1
+```
+
+## Kernel Smoothing
+
+Kernel smoothing can be fit using the `KernSmoothIRT` package:
+
+```{r}
+ks_res <- ksIRT(Loneliness2, key = 1, format = 2)
+ks_theta <- ks_res$evalpoints
+ks_p <- ks_res$OCC
+ks_p <- ks_p[ks_p[, 2] > 0, ]
+ks_p <- t(ks_p[, -c(1:3)])
+```
+
+## Monotone Splines
+
+Monotone splines can be fit using the `mirt` package:
+
+```{r}
+mod_spline_mo <- mirt(Loneliness2, 1, itemtype = "monospline")
+pmo <- plot(mod_spline_mo, type = "trace")
+```
+
+## Filtered Monotonic Polynomials
+
+Cubic and quintic filtered monotonic polynomials can be fit using the `mirt` package. With default estimation settings, the quintic polynomial gives a warning about the observed log-likelihood still increasing. To resolve this issue and find a well-converged result, I use a stricter convergence tolerance and increase the number of iterations. 
+
+```{r}
+mod_mp1 <- mirt(Loneliness2, 1, itemtype = "monopoly", monopoly.k = 1)
+mod_mp2 <- mirt(Loneliness2, 1, itemtype = "monopoly", monopoly.k = 2, TOL = 5e-5)
+pmp1 <- plot(mod_mp1, type = "trace")
+pmp2 <- plot(mod_mp2, type = "trace")
+```
+
+## Bayesian Model Averaging
+
+Bayesian model averaging for IRT is currently not available in any R package. The following code adapts that provided by Setti & Feuerstahler (2026) to use pseudo-BMA+ item-level weights.
+
+::: {.callout-warning}
+## Computation Note
+To ensure fast rendering, the MCMC code below subsamples 300 participants (`slice_sample(n = 300)`) and uses the Pareto k approximation for all leave-one-out cross-validation. Results in the book chapter reflect the full dataset and the use of `reloo`, which manually refits the model for cross-validation when the Pareto approximation is poor.
+:::
+
+
+```{r}
+# inv_logit must be visible to brms' non-linear formulas
+inv_logit <- brms::inv_logit_scaled
+
+dat_long <- Loneliness2 %>%
+  mutate(id = 1:n()) %>%
+  slice_sample(n = 300) %>%
+  pivot_longer(-id, names_to = "item", values_to = "response")
+
+######### 1. Fit the six candidate models #########
+
+ priors <- prior("normal(0, 1)", class = "b", nlpar = "b") +
+    prior("lognormal(.25, .5)", class = "sd", nlpar = "b") +
+    prior("normal(0, .5)", class = "b", nlpar = "alog") +
+    prior("constant(1)", class = "sd", group = "id", nlpar = "theta")
+
+
+link_forms <- c(
+  logit = "response ~ inv_logit(exp(alog) * (theta - b))",
+  cll   = "response ~ 1 - exp(-exp(exp(alog) * (theta - b)))",
+  nll   = "response ~ exp(-exp(-exp(alog) * (theta - b)))"
+)
+
+npar_forms <- c(
+  two = "alog ~ 1 + (1 | item)",
+  one = "alog ~ 1"
+)
+
+conditions <- expand.grid(link = names(link_forms), npar = names(npar_forms),
+                          stringsAsFactors = FALSE)
+
+fit_models <- lapply(seq_len(nrow(conditions)), function(i) {
+
+  link <- as.formula(link_forms[[conditions$link[i]]])
+  npar <- as.formula(npar_forms[[conditions$npar[i]]])
+
+    brm(bf(link, 
+           theta ~ 0 + (1 | id), 
+           b ~ 1 + (1 | item), 
+           npar, 
+           nl = TRUE), 
+      data = dat_long,
+      family = brmsfamily("bernoulli", "identity"),
+      prior = priors, seed = 7532,
+      iter = 3000, warmup = 1300, chains = 4, cores = 4,
+      save_pars = save_pars(all = TRUE))
+
+})
+
+######### 2. Leave-one-out cross-validation #########
+
+loo_list <- map(fit_models, loo)#, reloo = TRUE) # set reloo = TRUE to refit models with high pareto k
+
+elpd_mat <- sapply(loo_list, \(x) x$pointwise[, "elpd_loo"])
+
+######### 3. Item-level pseudo-BMA+ weights #########
+
+set.seed(675483)
+
+# Split pointwise ELPD by item (original item order); rows = items, columns = models
+bma_matrix <- split.data.frame(elpd_mat, factor(dat_long$item, levels = unique(dat_long$item))) %>%
+  sapply(\(x) pseudobma_weights(x, BB = TRUE, BB_n = 2000)) %>%
+  t()
+colnames(bma_matrix) <- colnames(elpd_mat)
+
+######### 4. Model-averaged item response functions #########
+
+quantiles = seq(.1, .9, by = .1)
+
+# Posterior draws of each item's IRF at fixed theta values (e.g. standard-normal quantiles)
+irf_draws <- function(fit, quantiles) {
+  n_chains <- summary(fit)$chains
+  theta_vars <- get_variables(fit) %>%
+    str_subset("r_id__theta") %>%
+    head(length(quantiles))
+  theta_ids <- parse_number(theta_vars)
+
+  # Overwrite the thetas of the first persons with the fixed quantile values
+  fixed_theta <- as.list(data.frame(t(replicate(summary(fit)$iter, qnorm(quantiles)))))
+  for (chain in 1:n_chains) {
+    fit$fit@sim$samples[[chain]][theta_vars] <- fixed_theta
+  }
+
+  fit$data %>%
+    filter(id %in% theta_ids) %>%
+    add_linpred_draws(fit) %>%
+    ungroup()  %>%
+    mutate(quantile = quantiles[match(id, theta_ids)])  %>%
+    dplyr::select(item, .draw, quantile, .linpred)  %>%
+    pivot_wider(names_from = quantile, values_from = .linpred)
+}
+
+# For each model, keep a share of each item's draws proportional to its weight,
+# then pool across models and average
+bma_p <- imap(fit_models, \(fit, m) {
+    n_draws <- with(summary(fit), (iter - warmup) * chains)
+
+    irf_draws(fit, quantiles) %>%
+      group_by(item) %>%
+      filter(.draw %in% sample(n_draws, round(bma_matrix[as.character(first(item)), m] * n_draws))) %>%
+      ungroup()
+  }) %>%
+  bind_rows() %>%
+  group_by(item) %>%
+  summarise(across(-.draw, mean)) %>%
+  dplyr::select(item, all_of(as.character(quantiles))) %>%
+  arrange(match(item, colnames(Loneliness)))
+```
+
+## Figure X.3
+
+Plot items 1 and 10:
+
+```{r}
+### Figure X.3 ###
+# This figure looks different than in the book chapter due to the 
+# use of a subsample and reloo for the BMA example
+
+# pdf("flexirfs.pdf", width = 8, height = 4)
+
+par(mfrow = c(1, 2))
+
+i <- 1
+plot(ks_theta, ks_p[, i], type = 'l', pch = 16, ylim = c(0, 1),
+     xlab = expression(theta), ylab = "probability", bty = "n",
+     main = "Item 1+", lty = 1, lwd = 1)
+points(pmo$panel.args[[i]]$x, pmo$panel.args[[i]]$y, type = 'l', lty = 1, lwd = 2)
+points(pmp1$panel.args[[i]]$x, pmp1$panel.args[[i]]$y, type = 'l', lty = 2, lwd = 1)
+points(pmp2$panel.args[[i]]$x, pmp2$panel.args[[i]]$y, type = 'l', lty = 2, lwd = 2)
+points(qnorm(seq(.1, .9, by = .1)), bma_p[i, -1], type = 'l', lty = 3, lwd = 3)
+
+i <- 10
+plot(ks_theta, ks_p[, i], type = 'l', pch = 16, ylim = c(0, 1),
+     xlab = expression(theta), ylab = "probability", bty = "n",
+     main = "Item 10-", lty = 1, lwd = 1)
+points(pmo$panel.args[[i]]$x, pmo$panel.args[[i]]$y, type = 'l', lty = 1, lwd = 2)
+points(pmp1$panel.args[[i]]$x, pmp1$panel.args[[i]]$y, type = 'l', lty = 2, lwd = 1)
+points(pmp2$panel.args[[i]]$x, pmp2$panel.args[[i]]$y, type = 'l', lty = 2, lwd = 2)
+points(qnorm(seq(.1, .9, by = .1)), bma_p[i, -1], type = 'l', lty = 3, lwd = 3)
+legend("topleft", legend = c("KS", "Monotonic spline", "Cubic FMP", "Quintic FMP", "BMA"), bty = "n", lty = c(1, 1, 2, 2, 3), lwd = c(1, 2, 1, 2, 3))
+
+# dev.off()
+```
+
+# Section X.4.2.3 Illustration of Flexible Latent Densities
+
+First, dichotomize data (if you skipped the code for Section X.4.1.4):
+
+```{r}
+Loneliness2 <- Loneliness 
+Loneliness2[Loneliness2 == 3] <- 2
+Loneliness2 <- Loneliness2 - 1
+```
+
+In this section, we want to fit a Rasch model with a common estimated discrimination. In `mirt`, we can do this by specifying the following model code with `itemtype = "2PL"`:
+
+```{r}
+rasch2 <- mirt.model("F = 1-11
+                      CONSTRAIN=(1-11, a1)")
+```
+
+In the `mirt` functions I illustrate below, there are occasional warnings about the observed log-likelihood still increasing. In such cases, I use a stricter convergence tolerance (1e-5 or 1e-6, where the default is 1e-4). I also increase the maximum number of iterations as needed to achieve that convergence tolerance.
+
+## Empirical Histograms
+
+```{r}
+mirt_EH <- mirt(Loneliness2, model = rasch2, itemtype = "2PL", dentype = "EH", TOL = 1e-6)
+
+# density of factor scores:
+eeh <- density(fscores(mirt_EH))
+
+# theoretical empirical histogram:
+teh <- plot(mirt_EH, type = "empiricalhist")
+
+# normalize the theoretical histogram for plotting:
+
+teh$panel.args[[1]]$y <-  teh$panel.args[[1]]$y / 
+  sum((diff(teh$panel.args[[1]]$x) * (head(teh$panel.args[[1]]$y, -1) + 
+                                      tail(teh$panel.args[[1]]$y, -1)) / 2))
+```
+
+
+## Davidian curves
+
+```{r}
+mirt_D2 <- mirt(Loneliness2, model = rasch2, itemtype = "2PL", dentype = "Davidian-2")
+mirt_D3 <- mirt(Loneliness2, model = rasch2, itemtype = "2PL", dentype = "Davidian-3", 
+                technical = list(NCYCLES = 2000))
+mirt_D4 <- mirt(Loneliness2, model = rasch2, itemtype = "2PL", dentype = "Davidian-4", 
+                TOL = 1e-5, technical = list(NCYCLES = 6000))
+mirt_D5 <- mirt(Loneliness2, model = rasch2, itemtype = "2PL", dentype = "Davidian-5")
+mirt_D6 <- mirt(Loneliness2, model = rasch2, itemtype = "2PL", dentype = "Davidian-6")
+mirt_D7 <- mirt(Loneliness2, model = rasch2, itemtype = "2PL", dentype = "Davidian-7")
+mirt_D8 <- mirt(Loneliness2, model = rasch2, itemtype = "2PL", dentype = "Davidian-8", 
+                technical = list(NCYCLES = 1000))
+
+anova(mirt_D2, mirt_D3, mirt_D4, mirt_D5, mirt_D6, mirt_D7, mirt_D8) # D5 has the lowest HQ
+
+# theoretical Davidian curve:
+tdavid <- plot(mirt_D5, type = "Davidian")
+
+# normalize the theoretical Davidian curve for plotting:
+tdavid$panel.args[[1]]$y <-  tdavid$panel.args[[1]]$y / 
+  sum((diff(tdavid$panel.args[[1]]$x) * (head(tdavid$panel.args[[1]]$y, -1) + 
+                                         tail(tdavid$panel.args[[1]]$y, -1)) / 2))
+
+
+# density of factor scores:
+edavid <- density(fscores(mirt_D5))
+```
+
+## Bayesian Nonparametric Density Estimation
+
+Bayesian nonparametric curves can be estimated with the `nimble` package. This code is adapted from <https://github.com/salleuska/IRT_nimble_code/blob/master/paper_reproducible_code/models/bnp/bnp_IRT_unconstrained.R>.
+
+::: {.callout-warning}
+## Computation Note
+To ensure fast rendering, the MCMC code below subsamples 300 participants (`slice_sample(n = 300)`). Results in the book chapter reflect the full dataset.
+:::
+
+
+```{r}
+#### Rasch model (common discrimination) with a Bayesian nonparametric latent density ####
+## Adapted from Paganin et al. (2023), bnp_IRT_unconstrained.R
+## logit(p) = a * theta + d, with theta ~ Dirichlet process mixture of normals
+
+code <- nimbleCode({
+  for(i in 1:I) {
+    for(j in 1:N) {
+      y[j, i] ~ dbern(p[j, i])
+      logit(p[j, i]) <- a * theta[j] + d[i]
+    }
+    d[i] ~ dnorm(0, var = 1)
+  }
+
+  log(a) ~ dnorm(0, var = 1)
+
+  # Chinese restaurant process clusters persons; each cluster has its own normal
+  z[1:N] ~ dCRP(alpha, size = N)
+  alpha ~ dgamma(1, 3)
+
+  for(j in 1:N) {
+    theta[j] ~ dnorm(muTilde[z[j]], var = s2Tilde[z[j]])
+  }
+
+  # Cluster parameters drawn from the base measure (M >= N so z never exceeds M)
+  for(m in 1:M) {
+    muTilde[m] ~ dnorm(0, var = 2)
+    s2Tilde[m] ~ dinvgamma(2.01, 1.01)
+  }
+})
+
+y <- Loneliness2 %>% slice_sample(n = 300)
+
+data <- list(y = as.matrix(y))
+constants <- list(I = ncol(y), N = nrow(y), M = nrow(y))
+
+# Initialize thetas with standardized raw scores and clusters with k-means, as in the tutorial
+scores <- rowSums(y)
+std_scores <- (scores - mean(scores)) / sd(scores)
+set.seed(1)
+inits <- list(d = rnorm(constants$I),
+              log_a = runif(1, -1, 1),
+              theta = std_scores,
+              z = kmeans(std_scores, 3)$cluster,
+              alpha = 1,
+              muTilde = rep(0, constants$M),
+              s2Tilde = rep(1, constants$M))
+inits$a <- exp(inits$log_a)
+
+samplesBNP <- nimbleMCMC(code, constants, data, inits,
+                         monitors = c("a", "d", "theta", "alpha", "z", "muTilde", "s2Tilde"),
+                         niter = 20000, nburnin = 10000, setSeed = 12349,
+                         progressBar = TRUE)
+
+# Standardize theta (mean 0, SD 1) within each draw 
+
+theta_cols <- grep("^theta", colnames(samplesBNP))
+
+m <- rowMeans(samplesBNP[, theta_cols])
+s <- apply(samplesBNP[, theta_cols], 1, sd)
+
+theta_std <- (samplesBNP[, theta_cols] - m) / s
+
+BNP_posttheta <- colMeans(theta_std)                   
+```
+
+## Figure X.4
+
+```{r}
+#### Figure X.4 ####
+# This figure looks different than in the book chapter due to the 
+# use of a subsample for the BNP example
+
+# pdf("flextheta.pdf", width = 6, height = 5)
+
+plot(teh$panel.args[[1]]$x, teh$panel.args[[1]]$y, 
+     type = 'l', ylim = c(0, 1), xlim = c(-3, 3),
+     xlab = expression(theta), ylab = "density", lty = 1, lwd = 1)
+
+points(eeh$x, eeh$y, type = 'l', lty = 1, lwd = 2)
+
+points(tdavid$panel.args[[1]]$x, tdavid$panel.args[[1]]$y, 
+       type = 'l', lty = 2, lwd = 1)
+
+points(edavid$x, edavid$y, type = 'l', lty = 2, lwd = 2)
+
+points(density(BNP_posttheta)$x, density(BNP_posttheta)$y, type = 'l', lty = 3, lwd = 3)
+
+legend("topright", legend = c("Theoretical EH", "EAP EH", "Theoretical Davidian", "EAP Davidian", "BNP"),
+       bty = "n", lty = c(1, 1, 2, 2, 3), lwd = c(1, 2, 1, 2, 3))
+
+# dev.off()
+```
+
